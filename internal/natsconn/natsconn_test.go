@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,6 +175,8 @@ func TestDrainBoundedDuringStalledHandshake(t *testing.T) {
 }
 
 func TestIsCredentialError(t *testing.T) {
+	reset := &net.OpError{Op: "read", Net: "tcp", Err: &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET}}
+	pipe := &net.OpError{Op: "write", Net: "tcp", Err: &os.SyscallError{Syscall: "write", Err: syscall.EPIPE}}
 	for err, want := range map[error]bool{
 		nil:                        false,
 		nats.ErrAuthorization:      true,
@@ -189,6 +192,12 @@ func TestIsCredentialError(t *testing.T) {
 		fmt.Errorf("nats: %w", &fs.PathError{Op: "open", Path: "/run/secrets/creds", Err: fs.ErrNotExist}): true,
 		fmt.Errorf("error signing nonce: %w", errors.New("nkeys: no nkey seed found")):                     true,
 		errors.New("dial tcp: connection refused"):                                                         false,
+		fmt.Errorf("%w: %w", nats.ErrTLS, io.EOF):                                                          false,
+		fmt.Errorf("%w: %w", nats.ErrTLS, reset):                                                           false,
+		fmt.Errorf("%w: %w", nats.ErrTLS, pipe):                                                            false,
+		fmt.Errorf("%w: connection closed by remote after TLS handshake: %w", nats.ErrTLS, io.EOF):         false,
+		fmt.Errorf("%w: connection closed by remote after TLS handshake: %w", nats.ErrTLS, reset):          false,
+		fmt.Errorf("%w: connection closed by remote after TLS handshake: %w", nats.ErrTLS, pipe):           false,
 		io.EOF:                      false,
 		nats.ErrNoServers:           false,
 		nats.ErrPermissionViolation: false,
@@ -208,6 +217,8 @@ func TestStatusNext(t *testing.T) {
 	s = s.next(true, 1, nil, t0.Add(2*time.Second))
 	checkStatus(t, s, s.Connected && s.DownSince.IsZero() && s.Err == nil && s.Reconnects == 1, "connected")
 	t1 := t0.Add(3 * time.Second)
+	s = s.next(false, 1, io.EOF, t1)
+	checkStatus(t, s, !s.Rejected && s.DownSince.Equal(t1), "transport failure starts the outage clock")
 	s = s.next(false, 1, nats.ErrAuthorization, t1)
 	checkStatus(t, s, s.Rejected && s.DownSince.IsZero(), "rejected")
 	// A server reports an expiry, then closes the socket: the outage stays a credential fault.

@@ -326,7 +326,8 @@ var tlsRejections = []string{
 // cannot be reached: the server refusing its authentication (authorization violation, expired or revoked
 // authentication), the server refusing its client certificate, the client failing to verify the server's
 // certificate against the configured CA, or a seed or creds file that cannot be read or parsed when the client
-// signs in again. Rejections during the handshake reach callers only as text, so the text is matched too.
+// signs in again. Remote TLS alerts are matched by their text. A lost TLS alert leaves a transport error;
+// a retry that receives the alert records the rejection.
 func IsCredentialError(err error) bool {
 	if err == nil {
 		return false

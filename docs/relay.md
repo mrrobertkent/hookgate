@@ -261,7 +261,7 @@ The relay's object-store grants are what the stock Object Store reader uses: it 
 | `hookgate_relay_consumer_ack_pending` | gauge | — |
 | `hookgate_relay_consumer_redelivered` | gauge | — |
 | `hookgate_relay_connected` | gauge | — |
-| `hookgate_relay_nats_credentials_rejected` | gauge | — (`1` from a credential fault until the next successful connection: the server rejects the credentials or client certificate, the server's certificate fails verification, or a seed or creds file cannot be read or parsed when signing in again; the relay retries and is not ready. Credentials that cannot be loaded at start are logged and stop the relay instead) |
+| `hookgate_relay_nats_credentials_rejected` | gauge | — (`1` from a credential fault until the next successful connection: the server rejects the credentials or client certificate, the server's certificate fails verification, or a seed or creds file cannot be read or parsed when signing in again; the relay retries and is not ready. A refused client certificate whose TLS alert is lost shows as a disconnect until a retry receives the alert. Credentials that cannot be loaded at start are logged and stop the relay instead) |
 | `hookgate_relay_ready` | gauge | — |
 | `hookgate_relay_paused` | gauge | — |
 | `hookgate_relay_in_flight` | gauge | — |
