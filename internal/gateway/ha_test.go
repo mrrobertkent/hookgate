@@ -445,43 +445,65 @@ func TestReadinessRequiresOutputConnections(t *testing.T) {
 	s := testutil.RunServer(t)
 	_, js := testutil.Connect(t, s.ClientURL())
 	testutil.CreateStream(t, js, jetstream.StreamConfig{Name: "EVENTS", Subjects: []string{"webhooks.events.>"}, Discard: jetstream.DiscardNew})
-	// Two routes to the server, as with a cluster: the client retries the other at once and waits its
-	// reconnect delay only after trying every URL.
-	target := strings.TrimPrefix(s.ClientURL(), "nats://")
-	proxies := []*testutil.Proxy{testutil.StartProxy(t, target), testutil.StartProxy(t, target)}
-	each := func(f func(*testutil.Proxy)) {
-		for _, p := range proxies {
-			f(p)
-		}
-	}
+	proxy := testutil.StartProxy(t, strings.TrimPrefix(s.ClientURL(), "nats://"))
 	t.Setenv("T", tokenValue)
 	readiness := "readiness: {require_output_connections: true, disconnect_grace: " + grace.String() + "}"
-	cut := startInstance(t, fleetConfig(readiness, jetStreamOutputBlock("nats://"+proxies[0].Addr(), "nats://"+proxies[1].Addr())), nil)
+	cut := startInstance(t, fleetConfig(readiness, jetStreamOutputBlock("nats://"+proxy.Addr())), nil)
 	healthy := startInstance(t, fleetConfig(readiness, jetStreamOutputBlock(s.ClientURL())), nil)
 	waitReady(t, cut.g)
 	waitReady(t, healthy.g)
 	conn := cut.g.conns["ev"]
 
-	// Probe readiness continuously across the whole flap and well past the grace.
-	before := conn.Stats().Reconnects
-	probes, failures := probeReadiness(cut, func() {
-		each((*testutil.Proxy).DropConnections)
-		time.Sleep(2 * grace)
-	})
-	if failures > 0 {
-		t.Fatalf("%d of %d readiness probes failed during a drop shorter than the grace", failures, probes)
+	// Keep real connection transitions and drive the readiness clock from their sampled timestamps.
+	// The test controls how much grace elapses while the connection is down.
+	setReadinessTime := func(now time.Time) {
+		cut.g.links.mu.Lock()
+		defer cut.g.links.mu.Unlock()
+		cut.g.links.now = func() time.Time { return now }
 	}
-	if conn.Stats().Reconnects == before || !conn.IsConnected() {
-		t.Fatal("connection did not drop and come back")
+	drop := func() time.Time {
+		proxy.SetDown(true)
+		var downSince time.Time
+		testutil.Eventually(t, 10*time.Second, func() bool {
+			st := conn.Status()
+			downSince = st.DownSince
+			return !st.Connected && !st.Rejected && !downSince.IsZero()
+		}, "connection outage was not sampled")
+		return downSince
+	}
+	reconnect := func() {
+		before := conn.Stats().Reconnects
+		proxy.SetDown(false)
+		if err := conn.ForceReconnect(); err != nil {
+			t.Fatal(err)
+		}
+		testutil.Eventually(t, 10*time.Second, func() bool {
+			st := conn.Status()
+			// ForceReconnect can close a socket that already recovered on its own.
+			// Require the sampled status to belong to the current live connection.
+			return st.Connected && st.DownSince.IsZero() && st.Reconnects > before &&
+				conn.IsConnected() && conn.Stats().Reconnects == st.Reconnects
+		}, "connection recovery was not sampled")
+	}
+	expectReadyz := func(want int) {
+		t.Helper()
+		if got := cut.readyz(); got != want {
+			t.Fatalf("readyz returned %d, want %d", got, want)
+		}
 	}
 
-	// Nothing can observe the outage before the cut starts, so the grace is measured from there.
-	lost := time.Now()
-	each(func(p *testutil.Proxy) { p.SetDown(true) })
-	testutil.Eventually(t, 10*time.Second, func() bool { return cut.readyz() == http.StatusServiceUnavailable }, "readyz stayed 200")
-	if elapsed := time.Since(lost); elapsed < grace {
-		t.Errorf("readyz failed %v after the connection was lost, before the %v grace", elapsed, grace)
-	}
+	shortDrop := drop()
+	setReadinessTime(shortDrop.Add(grace - time.Nanosecond))
+	expectReadyz(http.StatusOK)
+	reconnect()
+	setReadinessTime(shortDrop.Add(grace + time.Nanosecond))
+	expectReadyz(http.StatusOK)
+
+	longDrop := drop()
+	setReadinessTime(longDrop.Add(grace))
+	expectReadyz(http.StatusOK)
+	setReadinessTime(longDrop.Add(grace + time.Nanosecond))
+	expectReadyz(http.StatusServiceUnavailable)
 	if v := cut.metric(t, "hookgate_ready"); v != 0 {
 		t.Errorf("hookgate_ready %v while the connection is lost", v)
 	}
@@ -492,31 +514,8 @@ func TestReadinessRequiresOutputConnections(t *testing.T) {
 		}
 	}
 
-	each(func(p *testutil.Proxy) { p.SetDown(false) })
-	testutil.Eventually(t, 10*time.Second, func() bool { return cut.readyz() == http.StatusOK }, "readyz did not recover")
-}
-
-// probeReadiness probes in's readiness continuously while during runs and counts the probes and the failures.
-func probeReadiness(in *instance, during func()) (probes, failures int64) {
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			probes++
-			if in.g.notReady() != "" {
-				failures++
-			}
-		}
-	})
-	during()
-	close(stop)
-	wg.Wait()
-	return probes, failures
+	reconnect()
+	expectReadyz(http.StatusOK)
 }
 
 // Credentials the server rejects are a configuration fault every instance shares: with
