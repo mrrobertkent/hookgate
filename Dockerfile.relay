@@ -8,12 +8,25 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/hookgate-relay ./cmd/hookgate-relay
 
+# Use the target image's trusted keyring to install the matching signed package,
+# without executing any target-architecture code during the build.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS init-keys
+FROM --platform=$BUILDPLATFORM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS init
+COPY --from=init-keys /etc/apk/keys/ /tini/etc/apk/keys/
+COPY --from=init-keys /etc/apk/arch /etc/apk/repositories /tini/etc/apk/
+RUN apk --root /tini --arch "$(cat /tini/etc/apk/arch)" \
+    --initdb --no-scripts add --no-cache "tini-static~0.19.0"
+
 # Statically linked: it runs in any image. Extend this one with a static handler, or copy the binary into a
 # base that has the libraries your handler needs.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/hookgate-relay /usr/local/bin/hookgate-relay
+COPY --from=init /tini/sbin/tini-static /usr/local/bin/tini
+# The static APK does not include the upstream notices.
+COPY licenses/tini/LICENSE /usr/share/doc/tini/LICENSE
+COPY licenses/musl/COPYRIGHT /usr/share/doc/musl/COPYRIGHT
 USER nonroot:nonroot
 EXPOSE 9091
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["hookgate-relay", "healthcheck"]
-ENTRYPOINT ["hookgate-relay"]
+ENTRYPOINT ["/usr/local/bin/tini", "-s", "--", "hookgate-relay"]
 CMD ["serve"]

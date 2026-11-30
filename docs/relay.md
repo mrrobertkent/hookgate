@@ -8,7 +8,7 @@ Requires nats-server 2.10.4 or later (multiple consumer filter subjects, and `Te
 
 ## Install
 
-- **Container:** `ghcr.io/mrrobertkent/hookgate-relay:<version>` (linux/amd64, linux/arm64): distroless static, non-root, binary at `/usr/local/bin/hookgate-relay`, admin port `9091`. It is signed and attested like the gateway image ([verify a release](../README.md#verify-a-release)).
+- **Container:** `ghcr.io/mrrobertkent/hookgate-relay:<version>` (linux/amd64, linux/arm64): distroless static, non-root, binary at `/usr/local/bin/hookgate-relay`, admin port `9091`. The entrypoint runs the relay under a static [Tini](https://github.com/krallin/tini) (`/usr/local/bin/tini -s -- hookgate-relay`), which reaps orphaned processes it adopts, such as a handler's killed or detached children, once they exit; its licence notices and musl's are in `/usr/share/doc`. It is signed and attested like the gateway image ([verify a release](../README.md#verify-a-release)).
 - **Binary:** `hookgate-relay_<version>_<os>_<arch>.tar.gz` from [Releases](https://github.com/mrrobertkent/hookgate/releases).
 - **Go:** `go install github.com/mrrobertkent/hookgate/cmd/hookgate-relay@latest`
 
@@ -23,15 +23,20 @@ COPY --chmod=0555 my-handler /usr/local/bin/my-handler
 ```
 
 ```dockerfile
-# Handler that needs glibc or other libraries: copy the relay into a base that has them.
+# Handler that needs glibc or other libraries: copy the relay and its init into a base that has them.
+FROM ghcr.io/mrrobertkent/hookgate-relay:<version>@sha256:<digest> AS relay
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:<digest>
-COPY --from=ghcr.io/mrrobertkent/hookgate-relay:<version>@sha256:<digest> /usr/local/bin/hookgate-relay /usr/local/bin/hookgate-relay
+COPY --from=relay /usr/local/bin/hookgate-relay /usr/local/bin/tini /usr/local/bin/
+COPY --from=relay /usr/share/doc/tini /usr/share/doc/tini
+COPY --from=relay /usr/share/doc/musl /usr/share/doc/musl
 COPY --chmod=0555 my-handler /usr/local/bin/my-handler
 USER nonroot:nonroot
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["hookgate-relay", "healthcheck"]
-ENTRYPOINT ["hookgate-relay"]
+ENTRYPOINT ["/usr/local/bin/tini", "-s", "--", "hookgate-relay"]
 CMD ["serve"]
 ```
+
+An image built `FROM` the relay image inherits its entrypoint unless it sets its own. A relay running as the container's PID 1 without an init adopts a handler's orphaned processes and never reaps them, so they stay as zombies for the container's lifetime. An image that runs the copied binary therefore needs an init: Tini as above, `docker run --init` or Compose `init: true` (Kubernetes has no per-container init).
 
 The relay runs the handler directly, without a shell; distroless images have none.
 

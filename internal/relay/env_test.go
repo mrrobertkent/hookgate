@@ -49,7 +49,11 @@ func TestMain(m *testing.M) {
 // helperBehaviours are the test handler's modes, selected by its first argument. "-until N" variants behave so
 // on attempts before N and exit 0 from attempt N on.
 var helperBehaviours = map[string]func(args []string, stdin []byte, attempt int) int{
-	"exit": func(a []string, _ []byte, _ int) int { return atoi(a[0]) },
+	"image-handler":       func(_ []string, stdin []byte, attempt int) int { return imageHandler(stdin, attempt) },
+	"image-timeout-child": func(_ []string, _ []byte, _ int) int { return imageTimeoutChild() },
+	"image-orphan":        func(a []string, _ []byte, _ int) int { return imageOrphan(a[0]) },
+	"image-check-pids":    func(a []string, _ []byte, _ int) int { return imageCheckPIDs(a) },
+	"exit":                func(a []string, _ []byte, _ int) int { return atoi(a[0]) },
 	"exit-until": func(a []string, _ []byte, n int) int {
 		return until(n, a[0], func() int { return atoi(a[1]) })
 	},
@@ -203,7 +207,7 @@ func setupEnv(t *testing.T, srv *server.Server, opts ...nats.Option) *env {
 	return &env{srv: srv, nc: nc, js: js}
 }
 
-func (e *env) consumer(t *testing.T, name string, modify ...func(*jetstream.ConsumerConfig)) {
+func (e *env) consumer(t *testing.T, name string, modify ...func(*jetstream.ConsumerConfig)) jetstream.Consumer {
 	t.Helper()
 	cfg := jetstream.ConsumerConfig{
 		Durable:        name,
@@ -217,9 +221,11 @@ func (e *env) consumer(t *testing.T, name string, modify ...func(*jetstream.Cons
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := e.js.CreateOrUpdateConsumer(ctx, eventStream, cfg); err != nil {
+	consumer, err := e.js.CreateOrUpdateConsumer(ctx, eventStream, cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return consumer
 }
 
 // config is a valid relay configuration for consumer with fast timings.

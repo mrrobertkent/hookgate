@@ -181,7 +181,7 @@ The fixed arguments and environment (`args`, the `env_allow` values present at s
 
 stdout is discarded. The last 4 KiB of stderr appear in the relay's log line for a failed run, nowhere else; a handler must not write secrets or body data to stderr.
 
-On timeout or shutdown the relay kills the handler's whole process group with SIGKILL, whether or not the handler's output is still open. When the handler exits it kills whatever remains of the group (on Linux before reaping the handler, so the group ID cannot have been reused), so processes a handler starts never outlive it. A handler must therefore tolerate being stopped at any point and running again for the same event.
+On timeout or shutdown the relay kills the handler's whole process group with SIGKILL, whether or not the handler's output is still open. When the handler exits it kills the processes still in its group (on Linux before reaping the handler, so the group ID cannot have been reused), so they outlive the handler only briefly. A process that leaves the group (a new session or process group) is not killed. In the relay image, Tini reaps the orphaned processes it adopts once they exit. A handler must therefore tolerate being stopped at any point and running again for the same event.
 
 ## Relay HTTP handlers
 
