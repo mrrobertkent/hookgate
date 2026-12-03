@@ -2,7 +2,7 @@ name: hookgate
 
 services:
   hookgate:
-    image: ghcr.io/mrrobertkent/hookgate:0.3.0@sha256:b72bf72d0b425353f1e687f39d1666db4cb3a83d567f2faae9d06f2cadd62e49
+    image: ghcr.io/mrrobertkent/hookgate:0.4.1@sha256:9a20958f18ca6da06fab16a7c09aeed6c9003a5ba0ce535184eb34741b70ba5d
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"     # webhooks, for a reverse proxy on the host; proxy containers use hookgate:8080
