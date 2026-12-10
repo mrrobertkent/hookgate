@@ -8,7 +8,7 @@ require (
 	github.com/nats-io/nats.go v1.56.0
 	github.com/nats-io/nkeys v0.4.17
 	github.com/nats-io/nuid v1.0.1
-	github.com/standard-webhooks/standard-webhooks/libraries v1.3.0
+	github.com/standard-webhooks/standard-webhooks/libraries v1.4.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.50.0
 )
