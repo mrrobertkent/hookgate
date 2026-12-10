@@ -10,8 +10,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # Use the target image's trusted keyring to install the matching signed package,
 # without executing any target-architecture code during the build.
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS init-keys
-FROM --platform=$BUILDPLATFORM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS init
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS init-keys
+FROM --platform=$BUILDPLATFORM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS init
 COPY --from=init-keys /etc/apk/keys/ /tini/etc/apk/keys/
 COPY --from=init-keys /etc/apk/arch /etc/apk/repositories /tini/etc/apk/
 RUN apk --root /tini --arch "$(cat /tini/etc/apk/arch)" \
